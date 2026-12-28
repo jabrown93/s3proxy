@@ -18,6 +18,7 @@ package org.gaul.s3proxy.crypto;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Map;
 import java.util.NavigableMap;
 
 import javax.crypto.SecretKey;
@@ -26,7 +27,7 @@ import javax.crypto.spec.SecretKeySpec;
 import com.google.common.io.ByteStreams;
 
 public class Decryption {
-    private final SecretKey encryptionKey;
+    private final Map<Short, ? extends SecretKey> keys;
     private final NavigableMap<Integer, PartPadding> partList;
     private long outputOffset;
     private long outputLength;
@@ -44,7 +45,12 @@ public class Decryption {
      */
     public Decryption(SecretKeySpec key, PartPaddings paddings, long offset,
         long length) {
-        encryptionKey = key;
+        this(Map.of(Constants.VERSION, key), paddings, offset, length);
+    }
+
+    public Decryption(Map<Short, ? extends SecretKey> keys,
+            PartPaddings paddings, long offset, long length) {
+        this.keys = keys;
         outputLength = length;
         isEncrypted = paddings.isEncrypted();
         partList = paddings.getParts();
@@ -137,7 +143,7 @@ public class Decryption {
         }
 
         // pass input stream through decryption
-        InputStream dis = new DecryptionInputStream(is, encryptionKey, partList,
+        InputStream dis = new DecryptionInputStream(is, keys, partList,
             skipParts, skipPartBytes);
 
         // skip some bytes if necessary

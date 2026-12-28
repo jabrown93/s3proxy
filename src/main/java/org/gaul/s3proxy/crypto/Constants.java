@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 
 public final class Constants {
     public static final short VERSION = 1;
+    public static final short VERSION_AES_256 = 2;
     public static final String AES_CIPHER = "AES/CFB/NoPadding";
     public static final String S3_ENC_SUFFIX = ".s3enc";
     /**

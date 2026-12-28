@@ -55,6 +55,8 @@ BEGIN {
     prop("s3proxy.cors-allow-credential", "S3PROXY_CORS_ALLOW_CREDENTIAL")
     prop("s3proxy.ignore-unknown-headers", "S3PROXY_IGNORE_UNKNOWN_HEADERS")
     prop("s3proxy.encrypted-blobstore", "S3PROXY_ENCRYPTED_BLOBSTORE")
+    propdef("s3proxy.encrypted-blobstore-key-bits",
+        "S3PROXY_ENCRYPTED_BLOBSTORE_KEY_BITS", "128")
     prop("s3proxy.encrypted-blobstore-password",
         "S3PROXY_ENCRYPTED_BLOBSTORE_PASSWORD")
     prop("s3proxy.encrypted-blobstore-salt",

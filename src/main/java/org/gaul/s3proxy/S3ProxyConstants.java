@@ -165,6 +165,8 @@ public final class S3ProxyConstants {
             "s3proxy.encrypted-blobstore";
     public static final String PROPERTY_ENCRYPTED_BLOBSTORE_PASSWORD =
             "s3proxy.encrypted-blobstore-password";
+    public static final String PROPERTY_ENCRYPTED_BLOBSTORE_KEY_BITS =
+            "s3proxy.encrypted-blobstore-key-bits";
     public static final String PROPERTY_ENCRYPTED_BLOBSTORE_SALT =
             "s3proxy.encrypted-blobstore-salt";
 

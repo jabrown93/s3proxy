@@ -24,7 +24,6 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.spec.KeySpec;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -35,7 +34,6 @@ import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Matcher;
 
-import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -157,7 +155,8 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
                         (identity, size) -> identity.length())
                     .build();
 
-    private SecretKeySpec secretKey;
+    private final Map<Short, SecretKeySpec> keys;
+    private final short writeVersion;
 
     private EncryptedBlobStore(BlobStore blobStore, Properties properties)
             throws IllegalArgumentException {
@@ -172,7 +171,20 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
             S3ProxyConstants.PROPERTY_ENCRYPTED_BLOBSTORE_SALT);
         checkArgument(!Strings.isNullOrEmpty(salt),
             "Salt for encrypted blobstore is not set");
-        initStore(password, salt);
+        writeVersion = switch (properties.getProperty(
+                S3ProxyConstants.PROPERTY_ENCRYPTED_BLOBSTORE_KEY_BITS,
+                "128")) {
+        case "128" -> Constants.VERSION;
+        case "256" -> Constants.VERSION_AES_256;
+        default -> throw new IllegalArgumentException(
+                    "Encrypted blobstore key bits must be 128 or 256");
+        };
+        // Keep the legacy derivation exact. Separate the new key by purpose.
+        keys = Map.of(Constants.VERSION,
+                deriveKey(password, salt.getBytes(), 128),
+                Constants.VERSION_AES_256, deriveKey(password,
+                    ("s3proxy:aes256:v2:" + salt).getBytes(
+                        StandardCharsets.UTF_8), 256));
     }
 
     public static BlobStore newEncryptedBlobStore(BlobStore blobStore,
@@ -180,18 +192,17 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
         return new EncryptedBlobStore(blobStore, properties);
     }
 
-    private void initStore(String password, String salt)
-            throws IllegalArgumentException {
+    private static SecretKeySpec deriveKey(String password, byte[] salt,
+            int bits) {
+        var spec = new PBEKeySpec(password.toCharArray(), salt, 65536, bits);
         try {
-            SecretKeyFactory factory =
-                SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
-            KeySpec spec =
-                new PBEKeySpec(password.toCharArray(), salt.getBytes(), 65536,
-                    128);
-            SecretKey tmp = factory.generateSecret(spec);
-            secretKey = new SecretKeySpec(tmp.getEncoded(), "AES");
+            var factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            return new SecretKeySpec(factory.generateSecret(spec).getEncoded(),
+                    "AES");
         } catch (GeneralSecurityException e) {
             throw new IllegalArgumentException(e);
+        } finally {
+            spec.clearPassword();
         }
     }
 
@@ -887,7 +898,7 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
                     length = -1;
                     delegateRequest.range(null);
                 }
-                Decryption decryption = new Decryption(secretKey, paddings,
+                Decryption decryption = new Decryption(keys, paddings,
                     offset, length);
 
                 boolean unsatisfiable = false;
@@ -1112,9 +1123,10 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
         InputStream encrypted;
         try {
             // the store is not handed the MD5, so judge the plaintext here
-            encrypted = new Encryption(secretKey,
+            encrypted = new Encryption(requireNonNull(keys.get(writeVersion)),
                 ChecksumValidatingInputStream.forContentMD5(payload,
-                    request.contentMD5(), contentLength), 1).openStream();
+                    request.contentMD5(), contentLength), 1,
+                writeVersion).openStream();
         } catch (IOException | GeneralSecurityException e) {
             throw new RuntimeException(e);
         }
@@ -1468,10 +1480,10 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
         try {
             // pass the stream through the encryption; the store is not
             // handed the MD5, so judge the plaintext here
-            encrypted = new Encryption(secretKey,
+            encrypted = new Encryption(requireNonNull(keys.get(writeVersion)),
                 ChecksumValidatingInputStream.forContentMD5(is,
                     request.contentMD5(), request.contentLength()),
-                request.partNumber()).openStream();
+                request.partNumber(), writeVersion).openStream();
         } catch (IOException | GeneralSecurityException e) {
             throw new RuntimeException(e);
         }
@@ -1513,7 +1525,7 @@ public final class EncryptedBlobStore extends ForwardingBlobStore {
             var paddings = PartPaddings.readPart(stored,
                 requireNonNull(stored.response().contentLength()),
                 "part " + partNumber + " of upload " + mpu.id());
-            var decryption = new Decryption(secretKey, paddings, 0, -1);
+            var decryption = new Decryption(keys, paddings, 0, -1);
 
             var blob = delegate().getMultipartPart(mpu, partNumber);
             var response = blob.response();

@@ -40,13 +40,15 @@ public final class PartPadding {
     private final IvParameterSpec iv;
     private final int part;
     private final long size;
+    private final short version;
 
     private PartPadding(String delimiter, IvParameterSpec iv, int part,
-            long size) {
+            long size, short version) {
         this.delimiter = delimiter;
         this.iv = iv;
         this.part = part;
         this.size = size;
+        this.version = version;
     }
 
     public static PartPadding readPartPadding(InputStream stream)
@@ -77,6 +79,12 @@ public final class PartPadding {
             int part = bb.getInt();
             long size = bb.getLong();
             short version = bb.getShort();
+            if (Constants.DELIMITER.equals(delimiter) &&
+                    version != Constants.VERSION &&
+                    version != Constants.VERSION_AES_256) {
+                throw new IOException("Unsupported encrypted part version: " +
+                        version);
+            }
 
             logger.debug("delimiter {}", delimiter);
             logger.debug("iv {}", Arrays.toString(ivBytes));
@@ -84,7 +92,7 @@ public final class PartPadding {
             logger.debug("size {}", size);
             logger.debug("version {}", version);
 
-            return new PartPadding(delimiter, iv, part, size);
+            return new PartPadding(delimiter, iv, part, size, version);
         }
     }
 
@@ -98,6 +106,10 @@ public final class PartPadding {
 
     public int getPart() {
         return part;
+    }
+
+    public short getVersion() {
+        return version;
     }
 
     public long getSize() {

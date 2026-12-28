@@ -30,9 +30,16 @@ public class Encryption {
     private final InputStream cis;
     private final IvParameterSpec iv;
     private final int part;
+    private final short version;
 
     public Encryption(SecretKeySpec key, InputStream isRaw, int partNumber)
             throws GeneralSecurityException {
+        this(key, isRaw, partNumber, Constants.VERSION);
+    }
+
+    public Encryption(SecretKeySpec key, InputStream isRaw, int partNumber,
+            short version) throws GeneralSecurityException {
+        this.version = version;
         iv = generateIV();
 
         Cipher cipher = Cipher.getInstance(Constants.AES_CIPHER);
@@ -42,7 +49,7 @@ public class Encryption {
     }
 
     public final InputStream openStream() throws IOException {
-        return new EncryptionInputStream(cis, part, iv);
+        return new EncryptionInputStream(cis, part, iv, version);
     }
 
     private IvParameterSpec generateIV() {

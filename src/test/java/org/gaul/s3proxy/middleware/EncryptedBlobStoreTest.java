@@ -46,6 +46,12 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.zip.CRC32;
 
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.gaul.s3proxy.Quirks;
 import org.gaul.s3proxy.S3ProxyConstants;
@@ -240,6 +246,83 @@ public final class EncryptedBlobStoreTest {
         encryptionProperties = properties;
         encryptedBlobStore =
             EncryptedBlobStore.newEncryptedBlobStore(blobStore, properties);
+    }
+
+    private BlobStore writer(String bits) throws IOException {
+        var properties = new Properties(encryptionProperties);
+        properties.setProperty(
+                S3ProxyConstants.PROPERTY_ENCRYPTED_BLOBSTORE_KEY_BITS, bits);
+        return EncryptedBlobStore.newEncryptedBlobStore(blobStore, properties);
+    }
+
+    @Test
+    public void testUnknownKeySizeRefused() {
+        assertThatThrownBy(() -> writer("192"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("128 or 256");
+    }
+
+    @Test
+    public void testWriteFormatAndReaderUpgrade() throws Exception {
+        var upgraded = writer("256");
+        byte[] plain = filler(0, LAST_PART_SIZE);
+        for (int bits : new int[] {128, 256}) {
+            String name = TestUtils.createRandomBlobName();
+            var source = bits == 128 ? encryptedBlobStore : upgraded;
+            var reader = bits == 128 ? upgraded : encryptedBlobStore;
+            source.putBlob(makeRequest(containerName, name, plain.length),
+                    new ByteArrayInputStream(plain));
+            try (var in = reader.getBlob(containerName, name)) {
+                assertThat(in.readAllBytes()).isEqualTo(plain);
+            }
+
+            // Check the wire format independently of the middleware reader.
+            try (var in = blobStore.getBlob(containerName,
+                    name + Constants.S3_ENC_SUFFIX)) {
+                byte[] raw = in.readAllBytes();
+                assertThat(raw).hasSize(plain.length + 64);
+                assertThat(ByteBuffer.wrap(raw).getShort(plain.length + 36))
+                        .isEqualTo((short) (bits == 128 ? 1 : 2));
+                String salt = bits == 128 ? "12345678" :
+                        "s3proxy:aes256:v2:12345678";
+                var spec = new PBEKeySpec("Password1234567!".toCharArray(),
+                        salt.getBytes(StandardCharsets.UTF_8), 65536, bits);
+                var key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                        .generateSecret(spec);
+                Cipher cipher = Cipher.getInstance("AES/CFB/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE,
+                        new SecretKeySpec(key.getEncoded(), "AES"),
+                        new IvParameterSpec(raw, plain.length + 8, 16));
+                assertThat(cipher.doFinal(raw, 0, plain.length))
+                        .isEqualTo(plain);
+            }
+        }
+    }
+
+    @Test
+    public void testMultipartAcrossWriterUpgrade() throws Exception {
+        var upgraded = writer("256");
+        String name = TestUtils.createRandomBlobName();
+        var mpu = encryptedBlobStore.initiateMultipartUpload(
+                TestUtils.createRequest(containerName, name));
+        byte[] first = filler(0, partSize);
+        byte[] last = filler(partSize, LAST_PART_SIZE);
+        TestUtils.uploadPart(encryptedBlobStore, mpu, 1,
+                new ByteArrayInputStream(first), first.length);
+        TestUtils.uploadPart(upgraded, mpu, 2,
+                new ByteArrayInputStream(last), last.length);
+        encryptedBlobStore.completeMultipartUpload(mpu,
+                TestUtils.completeRequest(mpu, upgraded.listMultipartUpload(mpu)));
+        try (var in = encryptedBlobStore.getBlob(containerName, name)) {
+            assertThat(in.readAllBytes()).isEqualTo(
+                    filler(0, partSize + last.length));
+        }
+        for (int start : new int[] {partSize - 3, partSize + 17}) {
+            try (var in = upgraded.getBlob(rangeRequest(containerName,
+                    name, SdkRequests.range(start, start + 9)))) {
+                assertThat(in.readAllBytes()).isEqualTo(filler(start, 10));
+            }
+        }
     }
 
     @AfterAll
