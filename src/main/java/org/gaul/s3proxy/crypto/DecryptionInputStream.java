@@ -21,6 +21,8 @@ import static java.util.Objects.requireNonNull;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.GeneralSecurityException;
+import java.util.Map;
 import java.util.SortedMap;
 
 import javax.crypto.Cipher;
@@ -36,8 +38,7 @@ public class DecryptionInputStream extends FilterInputStream {
     // the cipher engine to use to process stream data
     private final Cipher cipher;
 
-    // the secret key
-    private final SecretKey key;
+    private final Map<Short, ? extends SecretKey> keys;
 
     // the list of parts we expect in the stream
     private final SortedMap<Integer, PartPadding> parts;
@@ -81,21 +82,27 @@ public class DecryptionInputStream extends FilterInputStream {
     public DecryptionInputStream(InputStream is, SecretKey key,
             SortedMap<Integer, PartPadding> parts, int skipParts,
             long skipPartBytes) throws IOException {
+        this(is, Map.of(Constants.VERSION, key), parts, skipParts,
+                skipPartBytes);
+    }
+
+    DecryptionInputStream(InputStream is, Map<Short, ? extends SecretKey> keys,
+            SortedMap<Integer, PartPadding> parts, int skipParts,
+            long skipPartBytes) throws IOException {
         super(is);
         this.delegate = is;
         this.parts = parts;
-        this.key = key;
+        this.keys = keys;
 
         PartPadding partPadding = requireNonNull(
                 parts.get(parts.size() - skipParts));
 
         try {
-            // init the cipher
             cipher = Cipher.getInstance(Constants.AES_CIPHER);
-            cipher.init(Cipher.DECRYPT_MODE, key, partPadding.getIv());
-        } catch (Exception e) {
+        } catch (GeneralSecurityException e) {
             throw new IOException(e);
         }
+        initPart(partPadding);
 
         // set the part to begin with
         part = parts.size() - skipParts;
@@ -103,6 +110,19 @@ public class DecryptionInputStream extends FilterInputStream {
         // adjust part size due to offset
         partBytesRemain = requireNonNull(parts.get(part)).getSize() -
                 skipPartBytes;
+    }
+
+    private void initPart(PartPadding padding) throws IOException {
+        SecretKey key = keys.get(padding.getVersion());
+        if (key == null) {
+            throw new IOException("No key for encrypted part version " +
+                    padding.getVersion());
+        }
+        try {
+            cipher.init(Cipher.DECRYPT_MODE, key, padding.getIv());
+        } catch (GeneralSecurityException e) {
+            throw new IOException(e);
+        }
     }
 
     /**
@@ -168,11 +188,7 @@ public class DecryptionInputStream extends FilterInputStream {
             if (parts.containsKey(nextPart)) {
                 // reset cipher
                 PartPadding partPadding = parts.get(nextPart);
-                try {
-                    cipher.init(Cipher.DECRYPT_MODE, key, partPadding.getIv());
-                } catch (Exception e) {
-                    throw new IOException(e);
-                }
+                initPart(partPadding);
 
                 // update to the next part
                 part = nextPart;

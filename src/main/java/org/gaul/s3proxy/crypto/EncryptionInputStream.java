@@ -29,6 +29,7 @@ import org.jspecify.annotations.Nullable;
 public class EncryptionInputStream extends InputStream {
 
     private final int part;
+    private final short version;
     private final IvParameterSpec iv;
     private boolean hasPadding;
     private long size;
@@ -36,6 +37,12 @@ public class EncryptionInputStream extends InputStream {
 
     public EncryptionInputStream(InputStream in, int part,
         IvParameterSpec iv) {
+        this(in, part, iv, Constants.VERSION);
+    }
+
+    EncryptionInputStream(InputStream in, int part, IvParameterSpec iv,
+            short version) {
+        this.version = version;
         this.part = part;
         this.iv = iv;
         this.in = in;
@@ -59,7 +66,7 @@ public class EncryptionInputStream extends InputStream {
             bb.put(iv.getIV());
             bb.putInt(part);
             bb.putLong(size);
-            bb.putShort(Constants.VERSION);
+            bb.putShort(version);
 
             in = new ByteArrayInputStream(bb.array());
             hasPadding = true;

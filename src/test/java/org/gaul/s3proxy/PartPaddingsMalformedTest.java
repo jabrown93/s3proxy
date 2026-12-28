@@ -63,6 +63,16 @@ public final class PartPaddingsMalformedTest {
         return bb.array();
     }
 
+    @Test
+    public void testUnknownEncryptionVersionRefused() {
+        byte[] block = padding(1, 0);
+        ByteBuffer.wrap(block).putShort(36, (short) 99);
+        assertThatThrownBy(() -> PartPaddings.read(new PaddingStore(block),
+                head(block.length), CONTAINER, BLOB))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Unsupported encrypted part version");
+    }
+
     /** Paddings of empty parts numbered downwards from the given number. */
     private static byte[][] emptyParts(int lastPart, int count) {
         var paddings = new byte[count][];

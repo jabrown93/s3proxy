@@ -10,7 +10,39 @@ The chosen cipher is ```AES/CFB/NoPadding``` because it provides the ability to 
 While reading from an offset the decryption process needs to consider the previous 16 bytes of the AES block.
 
 ### Key generation
-The encryption uses a 128-bit key that will be derived from a given password and salt in combination with random initialization vector that will be stored in each part padding.
+New uploads use AES-128 by default. For an encrypted blobstore, set
+`s3proxy.encrypted-blobstore-key-bits=256` in the properties file or
+`S3PROXY_ENCRYPTED_BLOBSTORE_KEY_BITS=256` with the Docker environment launcher.
+The only supported values are `128` and `256`. Keep the existing password and salt.
+Use a high-entropy password for new stores. A longer key cannot add entropy
+to a weak password.
+
+Both formats use PBKDF2-HMAC-SHA256 with 65,536 iterations and a fresh IV per
+part. Version 1 keeps the original salt bytes and 128-bit output. Version 2
+uses the UTF-8 bytes of `s3proxy:aes256:v2:` followed by the configured salt,
+and 256-bit output. The distinct salt separates the two derived keys.
+The version is per part, so an upload can span a change in write settings.
+Unknown encrypted part versions cause a read error.
+
+### Rolling upgrade and rollback
+
+1. Upgrade every reader, writer and recovery tool with writes set to 128.
+   Verify a historical restore. Older readers ignore the version and may
+   silently return incorrect plaintext for version 2.
+2. Enable 256 for new writes. Check a fresh upload, a range read and a
+   restore. Existing objects and backend copies of ciphertext keep their
+   original format. Drain or restart in-flight uploads if every part must
+   use AES-256.
+3. To revert the write setting, select 128 while keeping the upgraded
+   readers. Keep a compatible recovery binary as long as any version 2
+   parts exist, including retained object versions.
+
+This experimental format retains AES-CFB. It does not authenticate the
+ciphertext or trailer. Verify restored data against independently trusted
+integrity information. The format is provisional and may change before release.
+
+Run the local compatibility tests with
+`mvn -Dtest=EncryptedBlobStoreTest,PartPaddingsMalformedTest test`.
 
 ## How a blob is encrypted 
 Every uploaded part get a padding of 64 bytes that includes the necessary information for decryption. The input stream from a s3 client is passed through ```CipherInputStream``` and piped to append the 64 byte part padding at the end the encrypted stream. The encrypted input stream is then processed by the ```BlobStore``` to save the ```Blob```.
@@ -21,7 +53,7 @@ Every uploaded part get a padding of 64 bytes that includes the necessary inform
 | IV        | 16 byte   | AES initialization vector                                      |
 | Part      | 4 byte    | The part number                                                |
 | Size      | 8 byte    | The unencrypted size of the ```Blob```                         |
-| Version   | 2 byte    | Version can be used in the future if changes are necessary     |
+| Version   | 2 byte    | 1 for AES-128, 2 for AES-256                                  |
 | Reserved  | 26 byte   | Reserved for future use                                        |
 
 ### Multipart handling 
